@@ -656,6 +656,80 @@ export async function fetchBills(filters: {
   }
 }
 
+export async function deleteBill(billId: string): Promise<void> {
+  const path = `bills/${billId}`;
+  const billRef = doc(db, 'bills', billId);
+
+  async function deleteBillSubcollection(name: 'items' | 'payments'): Promise<void> {
+    const subcollection = collection(db, 'bills', billId, name);
+    while (true) {
+      const snap = await getDocs(query(subcollection, limit(450)));
+      if (snap.empty) return;
+
+      const batch = writeBatch(db);
+      snap.docs.forEach((billDoc) => batch.delete(billDoc.ref));
+      await batch.commit();
+    }
+  }
+
+  try {
+    await deleteBillSubcollection('items');
+    await deleteBillSubcollection('payments');
+
+    const billBeforeDelete = await getDoc(billRef);
+    if (!billBeforeDelete.exists()) return;
+    const billBeforeDeleteData = billBeforeDelete.data();
+    const customerBillsSnap = await getDocs(
+      query(
+        collection(db, 'bills'),
+        where('customerId', '==', billBeforeDeleteData.customerId)
+      )
+    );
+    const lastRemainingBillDate = customerBillsSnap.docs
+      .filter((customerBill) => customerBill.id !== billId)
+      .reduce(
+        (latest, customerBill) => {
+          const billDate = String(customerBill.data().billDate ?? '');
+          return billDate > latest ? billDate : latest;
+        },
+        ''
+      );
+
+    await runTransaction(db, async (tx) => {
+      const billSnap = await tx.get(billRef);
+      if (!billSnap.exists()) return;
+
+      const bill = billSnap.data();
+      const customerRef = doc(db, 'customers', String(bill.customerId));
+      const customerSnap = await tx.get(customerRef);
+
+      if (customerSnap.exists()) {
+        const customer = customerSnap.data();
+        const wasCancelled = bill.orderStatus === 'cancelled';
+
+        tx.update(customerRef, {
+          billCount: Math.max(0, Number(customer.billCount ?? 0) - 1),
+          totalSpent: wasCancelled
+            ? Number(customer.totalSpent ?? 0)
+            : Math.max(0, roundMoney(Number(customer.totalSpent ?? 0) - Number(bill.totalAmount ?? 0))),
+          totalDue: wasCancelled
+            ? Number(customer.totalDue ?? 0)
+            : Math.max(0, roundMoney(Number(customer.totalDue ?? 0) - Number(bill.balanceDue ?? 0))),
+          lastBillDate:
+            String(customer.lastBillDate ?? '') === String(bill.billDate ?? '')
+              ? lastRemainingBillDate
+              : String(customer.lastBillDate ?? ''),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.delete(billRef);
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function fetchBillDetail(billId: string): Promise<BillDetail> {
   const path = `bills/${billId}`;
   try {

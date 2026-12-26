@@ -402,7 +402,7 @@ service cloud.firestore {
           (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'amountPaid', 'balanceDue', 'paymentStatus', 'notes', 'updatedAt']))
         );
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidId(billId) && isOwner();
 
       // Subcollection: Line Items (Master Gate + Immutable)
       match /items/{itemId} {
@@ -420,7 +420,7 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/bills/$(billId));
 
         allow update: if false;
-        allow delete: if false;
+        allow delete: if isVerifiedUser() && isValidId(billId) && isValidId(itemId) && isOwner();
       }
 
       // Subcollection: Payment Records (Master Gate + Immutable)
@@ -439,7 +439,7 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/bills/$(billId));
 
         allow update: if false;
-        allow delete: if false;
+        allow delete: if isVerifiedUser() && isValidId(billId) && isValidId(paymentId) && isOwner();
       }
     }
   }

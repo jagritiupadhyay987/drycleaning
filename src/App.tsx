@@ -148,6 +148,7 @@ export default function App() {
             onOpenBill={setOpenBillId}
             refreshTick={refreshTick}
             onNotify={notify}
+            canDeleteBills={user.role === 'owner'}
           />
         ) : null}
 

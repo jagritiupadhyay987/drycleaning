@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Search, FilePlus2 } from 'lucide-react';
-import { fetchBills, updateBillStatus } from '../lib/store.ts';
+import { Search, FilePlus2, Trash2 } from 'lucide-react';
+import { deleteBill, fetchBills, updateBillStatus } from '../lib/store.ts';
 import { formatDateShort, formatINR } from '../lib/format.ts';
 import type { AppPage, BillSummary, OrderStatus } from '../types.ts';
 import { OrderStatusText, PaymentStatusText } from '../components/StatusControls.tsx';
@@ -10,15 +10,27 @@ interface BillsPageProps {
   onOpenBill: (billId: string) => void;
   refreshTick: number;
   onNotify: (message: string, type?: 'success' | 'error') => void;
+  canDeleteBills: boolean;
 }
 
-export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: BillsPageProps) {
+export function BillsPage({
+  onNavigate,
+  onOpenBill,
+  refreshTick,
+  onNotify,
+  canDeleteBills,
+}: BillsPageProps) {
   const [search, setSearch] = useState('');
   const [orderStatus, setOrderStatus] = useState<string>('');
   const [paymentStatus, setPaymentStatus] = useState<string>('');
   const [bills, setBills] = useState<BillSummary[]>([]);
+  const [selectedBillIds, setSelectedBillIds] = useState<Set<string>>(new Set());
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedBills = bills.filter((bill) => selectedBillIds.has(bill.id));
 
   async function loadBills() {
     setLoading(true);
@@ -44,6 +56,60 @@ export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: Bil
     return () => window.clearTimeout(timer);
   }, [search, orderStatus, paymentStatus, refreshTick]);
 
+  useEffect(() => {
+    setSelectedBillIds(new Set());
+  }, [search, orderStatus, paymentStatus]);
+
+  function toggleBillSelection(billId: string) {
+    setSelectedBillIds((current) => {
+      const next = new Set(current);
+      if (next.has(billId)) next.delete(billId);
+      else next.add(billId);
+      return next;
+    });
+  }
+
+  async function handleDeleteSelected() {
+    if (selectedBills.length === 0 || deleting) return;
+
+    setDeleting(true);
+    const deletedIds: string[] = [];
+    let failedBill: BillSummary | undefined;
+    let failure: unknown;
+
+    for (const bill of selectedBills) {
+      try {
+        await deleteBill(bill.id);
+        deletedIds.push(bill.id);
+      } catch (err) {
+        failedBill = bill;
+        failure = err;
+        break;
+      }
+    }
+
+    setBills((current) => current.filter((bill) => !deletedIds.includes(bill.id)));
+    setSelectedBillIds((current) => {
+      const next = new Set(current);
+      deletedIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    setShowDeleteConfirmation(false);
+
+    if (failure) {
+      const message = failure instanceof Error ? failure.message : 'Unknown error.';
+      onNotify(
+        deletedIds.length > 0
+          ? `Deleted ${deletedIds.length} bill(s), but could not delete bill #${failedBill?.billNumber}: ${message}`
+          : `Could not delete bill #${failedBill?.billNumber}: ${message}`,
+        'error'
+      );
+    } else {
+      onNotify(`Permanently deleted ${deletedIds.length} bill(s).`, 'success');
+    }
+    setDeleting(false);
+  }
+
   async function handleQuickStatus(billId: string, billNumber: number, nextStatus: OrderStatus) {
     try {
       await updateBillStatus(billId, nextStatus);
@@ -65,14 +131,26 @@ export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: Bil
             Search by customer name, mobile number, or bill number.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('new-bill')}
-          className="h-10 px-4 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors whitespace-nowrap"
-        >
-          <FilePlus2 className="w-4 h-4" />
-          <span>New Bill</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {canDeleteBills && selectedBills.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirmation(true)}
+              className="h-10 px-4 flex items-center gap-2 text-sm font-semibold text-[#991B1B] bg-white border border-[#FECACA] hover:bg-[#FEF2F2] rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete Selected ({selectedBills.length})</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onNavigate('new-bill')}
+            className="h-10 px-4 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors whitespace-nowrap"
+          >
+            <FilePlus2 className="w-4 h-4" />
+            <span>New Bill</span>
+          </button>
+        </div>
       </div>
 
       {/* Filters Toolbar */}
@@ -145,6 +223,7 @@ export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: Bil
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-xs text-[#52525B]">
+                    {canDeleteBills ? <th className="py-2.5 px-4" aria-label="Select bill" /> : null}
                     <th className="py-2.5 px-4 text-left font-semibold">Bill #</th>
                     <th className="py-2.5 px-4 text-left font-semibold">Customer</th>
                     <th className="py-2.5 px-4 text-left font-semibold">Bill / Delivery</th>
@@ -157,6 +236,17 @@ export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: Bil
                 <tbody className="divide-y divide-[#F4F4F5]">
                   {bills.map((bill) => (
                     <tr key={bill.id} className="hover:bg-[#FAFAFA] transition-colors">
+                      {canDeleteBills ? (
+                        <td className="py-3 px-4">
+                          <input
+                            type="checkbox"
+                            checked={selectedBillIds.has(bill.id)}
+                            onChange={() => toggleBillSelection(bill.id)}
+                            aria-label={`Select bill #${bill.billNumber}`}
+                            className="h-4 w-4 accent-[#B91C1C]"
+                          />
+                        </td>
+                      ) : null}
                       <td
                         onClick={() => onOpenBill(bill.id)}
                         className="py-3 px-4 font-mono font-semibold text-[#B91C1C] tabular-nums cursor-pointer whitespace-nowrap"
@@ -228,45 +318,92 @@ export function BillsPage({ onNavigate, onOpenBill, refreshTick, onNotify }: Bil
             {/* Mobile Card List */}
             <div className="md:hidden divide-y divide-[#E4E4E7]">
               {bills.map((bill) => (
-                <button
-                  key={bill.id}
-                  type="button"
-                  onClick={() => onOpenBill(bill.id)}
-                  className="w-full p-4 text-left hover:bg-[#FAFAFA] transition-colors space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-[#B91C1C] tabular-nums mr-2">
-                        #{bill.billNumber}
+                <div key={bill.id} className="p-4 flex items-start gap-3">
+                  {canDeleteBills ? (
+                    <input
+                      type="checkbox"
+                      checked={selectedBillIds.has(bill.id)}
+                      onChange={() => toggleBillSelection(bill.id)}
+                      aria-label={`Select bill #${bill.billNumber}`}
+                      className="mt-1 h-4 w-4 shrink-0 accent-[#B91C1C]"
+                    />
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => onOpenBill(bill.id)}
+                    className="min-w-0 flex-1 text-left hover:bg-[#FAFAFA] transition-colors space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-[#B91C1C] tabular-nums mr-2">
+                          #{bill.billNumber}
+                        </span>
+                        <span className="font-semibold text-[#18181B]">{bill.customerName}</span>
+                      </div>
+                      <span className="font-mono font-bold text-[#18181B] tabular-nums shrink-0">
+                        {formatINR(bill.totalAmount)}
                       </span>
-                      <span className="font-semibold text-[#18181B]">{bill.customerName}</span>
                     </div>
-                    <span className="font-mono font-bold text-[#18181B] tabular-nums shrink-0">
-                      {formatINR(bill.totalAmount)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
-                    <span className="font-mono tabular-nums">{bill.customerMobile}</span>
-                    <span className="tabular-nums">Due {formatDateShort(bill.deliveryDate)}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <OrderStatusText status={bill.orderStatus} />
-                      <span aria-hidden="true" className="text-[#D4D4D8]">·</span>
-                      <PaymentStatusText status={bill.paymentStatus} />
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#71717A]">
+                      <span className="font-mono tabular-nums">{bill.customerMobile}</span>
+                      <span className="tabular-nums">Due {formatDateShort(bill.deliveryDate)}</span>
                     </div>
-                    {bill.balanceDue > 0 ? (
-                      <span className="text-xs font-mono font-semibold text-[#B91C1C] tabular-nums">
-                        Bal {formatINR(bill.balanceDue)}
-                      </span>
-                    ) : null}
-                  </div>
-                </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <OrderStatusText status={bill.orderStatus} />
+                        <span aria-hidden="true" className="text-[#D4D4D8]">·</span>
+                        <PaymentStatusText status={bill.paymentStatus} />
+                      </div>
+                      {bill.balanceDue > 0 ? (
+                        <span className="text-xs font-mono font-semibold text-[#B91C1C] tabular-nums">
+                          Bal {formatINR(bill.balanceDue)}
+                        </span>
+                      ) : null}
+                    </div>
+                  </button>
+                </div>
               ))}
             </div>
           </>
         )}
       </div>
+
+      {canDeleteBills && showDeleteConfirmation ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-bills-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-xl">
+            <h2 id="delete-bills-title" className="text-lg font-bold text-[#18181B]">
+              Permanently delete {selectedBills.length} bill{selectedBills.length === 1 ? '' : 's'}?
+            </h2>
+            <p className="mt-2 text-sm text-[#52525B]">
+              This also deletes the selected bills’ items and payment records. This action cannot be undone.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setShowDeleteConfirmation(false)}
+                className="h-10 px-4 text-sm font-semibold text-[#3F3F46] border border-[#D4D4D8] hover:bg-[#F4F4F5] disabled:opacity-60 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting || selectedBills.length === 0}
+                onClick={() => void handleDeleteSelected()}
+                className="h-10 px-4 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 rounded-lg"
+              >
+                <Trash2 className="w-4 h-4" />
+                {deleting ? 'Deleting…' : 'Delete permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
