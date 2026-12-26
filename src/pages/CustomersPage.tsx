@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Search, UserPlus, Pencil, X } from 'lucide-react';
-import { fetchCustomerBills, fetchCustomers, saveCustomer } from '../lib/store.ts';
+import { Search, UserPlus, Pencil, X, Trash2 } from 'lucide-react';
+import {
+  deleteCustomerProfile,
+  fetchCustomerBills,
+  fetchCustomers,
+  saveCustomer,
+} from '../lib/store.ts';
 import { formatDateShort, formatINR } from '../lib/format.ts';
 import type { AuthUser, BillSummary, Customer } from '../types.ts';
 import { OrderStatusText, PaymentStatusText } from '../components/StatusControls.tsx';
@@ -27,6 +32,8 @@ export function CustomersPage({ currentUser, onOpenBill, onNotify }: CustomersPa
   const [historyCustomer, setHistoryCustomer] = useState<Customer | null>(null);
   const [historyBills, setHistoryBills] = useState<BillSummary[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState(false);
 
   async function loadCustomers() {
     setLoading(true);
@@ -97,6 +104,27 @@ export function CustomersPage({ currentUser, onOpenBill, onNotify }: CustomersPa
     }
   }
 
+  async function handleDeleteCustomer() {
+    if (!customerToDelete || deletingCustomer) return;
+    setDeletingCustomer(true);
+    try {
+      await deleteCustomerProfile(customerToDelete.id);
+      setCustomers((current) =>
+        current.filter((customer) => customer.id !== customerToDelete.id)
+      );
+      if (historyCustomer?.id === customerToDelete.id) setHistoryCustomer(null);
+      onNotify(
+        `${customerToDelete.name} removed. Existing bills and payment history were kept.`,
+        'success'
+      );
+      setCustomerToDelete(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not remove customer.', 'error');
+    } finally {
+      setDeletingCustomer(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -149,7 +177,7 @@ export function CustomersPage({ currentUser, onOpenBill, onNotify }: CustomersPa
                   <th className="py-2.5 px-4 text-right font-semibold">Bills</th>
                   <th className="py-2.5 px-4 text-right font-semibold hidden sm:table-cell">Spent</th>
                   <th className="py-2.5 px-4 text-right font-semibold">Due</th>
-                  <th className="py-2.5 px-4 text-right font-semibold w-28">Actions</th>
+                  <th className="py-2.5 px-4 text-right font-semibold w-36">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F4F4F5]">
@@ -199,6 +227,16 @@ export function CustomersPage({ currentUser, onOpenBill, onNotify }: CustomersPa
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
+                      {currentUser.role === 'owner' ? (
+                        <button
+                          type="button"
+                          onClick={() => setCustomerToDelete(c)}
+                          aria-label={`Remove ${c.name}`}
+                          className="h-8 w-8 inline-flex items-center justify-center text-[#991B1B] hover:bg-[#FEF2F2] rounded-md align-middle"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -207,6 +245,44 @@ export function CustomersPage({ currentUser, onOpenBill, onNotify }: CustomersPa
           </div>
         )}
       </div>
+
+      {customerToDelete ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-customer-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-xl">
+            <h2 id="remove-customer-title" className="text-lg font-bold text-[#18181B]">
+              Remove {customerToDelete.name}?
+            </h2>
+            <p className="mt-2 text-sm text-[#52525B]">
+              This permanently removes the saved customer profile. Existing bills and payment
+              history will be kept.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingCustomer}
+                onClick={() => setCustomerToDelete(null)}
+                className="h-10 px-4 text-sm font-semibold text-[#3F3F46] border border-[#D4D4D8] hover:bg-[#F4F4F5] disabled:opacity-60 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingCustomer}
+                onClick={() => void handleDeleteCustomer()}
+                className="h-10 px-4 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 rounded-lg"
+              >
+                <Trash2 className="w-4 h-4" />
+                {deletingCustomer ? 'Removing…' : 'Remove customer'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Add / Edit Modal */}
       {formOpen ? (

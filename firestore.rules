@@ -305,7 +305,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['totalDue', 'updatedAt'])
         );
 
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidMobile(customerId) && isOwner();
     }
 
     // ------------------------------------------------------------------
@@ -347,17 +347,27 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && counterId == 'bill_number'
         && isValidCounter(incoming())
-        && incoming().value == 10203
+        && incoming().value >= 10203
         && incoming().updatedAt == request.time
-        && isShopMember();
+        && isShopMember()
+        && existsAfter(/databases/$(database)/documents/bills/$(string(incoming().value)))
+        && getAfter(/databases/$(database)/documents/bills/$(string(incoming().value))).data.billNumber == incoming().value;
 
       allow update: if isVerifiedUser()
         && counterId == 'bill_number'
         && isValidCounter(incoming())
-        && incoming().value == existing().value + 1
+        && incoming().value >= existing().value
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt'])
-        && isShopMember();
+        && isShopMember()
+        && (
+          incoming().value == existing().value + 1 ||
+          (
+            incoming().value > existing().value
+            && existsAfter(/databases/$(database)/documents/bills/$(string(incoming().value)))
+            && getAfter(/databases/$(database)/documents/bills/$(string(incoming().value))).data.billNumber == incoming().value
+          )
+        );
 
       allow delete: if false;
     }
@@ -377,7 +387,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isShopMember()
-        && getAfter(/databases/$(database)/documents/counters/bill_number).data.value == incoming().billNumber
+        && getAfter(/databases/$(database)/documents/counters/bill_number).data.value >= incoming().billNumber
         && (
           (
             isValidMobile(incoming().customerMobile)

@@ -58,6 +58,7 @@ function getRateForService(rateObj: GarmentRate, service: ServiceType): number {
 
 export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPageProps) {
   const [nextBillNumber, setNextBillNumber] = useState<number>(10203);
+  const [billNumberInput, setBillNumberInput] = useState('10203');
   const [billDate, setBillDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [deliveryDate, setDeliveryDate] = useState<string>(() =>
     addDaysIso(new Date().toISOString().slice(0, 10), 2)
@@ -93,6 +94,7 @@ export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPag
           fetchRates(false),
         ]);
         setNextBillNumber(meta.nextBillNumber);
+        setBillNumberInput(String(meta.nextBillNumber));
         setBillDate(meta.today);
         setDeliveryDate(addDaysIso(meta.today, 2));
         setRates(rateList);
@@ -208,6 +210,7 @@ export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPag
           customerName: customerName.trim(),
           customerMobile: customerMobile.trim(),
           customerAddress: customerAddress.trim(),
+          billNumber: Number(billNumberInput),
           billDate,
           deliveryDate,
           discountType: 'amount',
@@ -244,18 +247,35 @@ export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPag
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#18181B]">New Bill</h1>
           <p className="text-sm text-[#52525B] mt-0.5 tabular-nums">
-            Next automatic bill number:{' '}
-            <span className="font-mono font-semibold text-[#B91C1C]">#{nextBillNumber}</span>
+            Automatic suggestion: <span className="font-mono font-semibold text-[#B91C1C]">#{nextBillNumber}</span>
           </p>
         </div>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="h-11 px-5 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <Check className="w-4 h-4" />
-          <span>{submitting ? 'Saving Bill…' : 'Save Bill'}</span>
-        </button>
+        <div className="flex items-end gap-3">
+          <div>
+            <label htmlFor="bill-number" className="block text-xs font-semibold text-[#3F3F46] mb-1">
+              Bill Number
+            </label>
+            <input
+              id="bill-number"
+              type="number"
+              required
+              min={10203}
+              max={99999999}
+              step={1}
+              value={billNumberInput}
+              onChange={(e) => setBillNumberInput(e.target.value)}
+              className="h-11 w-36 px-3 text-sm font-mono bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/20 focus:border-[#B91C1C] tabular-nums"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-11 px-5 flex items-center gap-2 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Check className="w-4 h-4" />
+            <span>{submitting ? 'Saving Bill…' : 'Save Bill'}</span>
+          </button>
+        </div>
       </div>
 
       {error ? (

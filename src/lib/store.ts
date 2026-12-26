@@ -402,6 +402,15 @@ export async function fetchCustomers(search = ''): Promise<Customer[]> {
   }
 }
 
+export async function deleteCustomerProfile(customerId: string): Promise<void> {
+  const path = `customers/${customerId}`;
+  try {
+    await deleteDoc(doc(db, 'customers', customerId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function lookupCustomerByMobile(rawMobile: string): Promise<{
   customer: Customer | null;
   matches: Customer[];
@@ -777,6 +786,7 @@ export async function fetchBillDetail(billId: string): Promise<BillDetail> {
 }
 
 export interface CreateBillInput {
+  billNumber: number;
   customerName: string;
   customerMobile: string;
   customerAddress: string;
@@ -797,6 +807,15 @@ export interface CreateBillInput {
 }
 
 export async function createBill(input: CreateBillInput, currentUser: AuthUser): Promise<BillDetail> {
+  const requestedBillNumber = Number(input.billNumber);
+  if (
+    !Number.isInteger(requestedBillNumber) ||
+    requestedBillNumber < 10203 ||
+    requestedBillNumber > 99999999
+  ) {
+    throw new Error('Bill number must be a whole number between 10203 and 99999999.');
+  }
+
   const enteredCustomerName = clampStr(input.customerName, 120);
   const customerMobile = normalizeMobile(input.customerMobile);
   if (customerMobile.length > 0 && customerMobile.length < 10) {
@@ -858,24 +877,29 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
   try {
     const allocatedBillNumber = await runTransaction(db, async (tx) => {
       const counterSnap = await tx.get(counterRef);
-
       const currentCounter = counterSnap.exists()
         ? Number(counterSnap.data().value ?? INITIAL_COUNTER_BASE)
         : INITIAL_COUNTER_BASE;
-      const nextBillNumber = Math.round(currentCounter) + 1;
-      const billId = String(nextBillNumber);
+      const billNumber = requestedBillNumber;
+      const billId = String(billNumber);
       const billRef = doc(db, 'bills', billId);
+      const existingBillSnap = await tx.get(billRef);
+      if (existingBillSnap.exists()) {
+        throw new Error(`Bill #${billNumber} already exists. Enter a different bill number.`);
+      }
+
       const customerRef = customerMobile ? doc(db, 'customers', customerMobile) : null;
       const customerSnap = customerRef ? await tx.get(customerRef) : null;
       const existingCustomer = customerSnap?.exists() ? customerSnap.data() : null;
       const billCustomerName =
         enteredCustomerName || clampStr(String(existingCustomer?.name ?? ''), 120) || '-';
 
-      // Increment monotonic counter
-      tx.set(counterRef, {
-        value: nextBillNumber,
-        updatedAt: serverTimestamp(),
-      });
+      if (!counterSnap.exists() || billNumber > currentCounter) {
+        tx.set(counterRef, {
+          value: Math.max(currentCounter, billNumber),
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       // Upsert customer snapshot + stats
       if (customerRef && customerSnap?.exists()) {
@@ -910,7 +934,7 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
 
       // Create bill header
       tx.set(billRef, {
-        billNumber: nextBillNumber,
+        billNumber,
         customerId: customerMobile || billId,
         customerName: billCustomerName,
         customerMobile: customerMobile || '-',
@@ -964,11 +988,12 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
         });
       }
 
-      return nextBillNumber;
+      return billNumber;
     });
 
     return fetchBillDetail(String(allocatedBillNumber));
   } catch (err) {
+    if (err instanceof Error && err.message.includes('already exists')) throw err;
     handleFirestoreError(err, OperationType.WRITE, 'bills');
   }
 }
