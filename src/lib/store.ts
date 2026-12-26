@@ -797,13 +797,10 @@ export interface CreateBillInput {
 }
 
 export async function createBill(input: CreateBillInput, currentUser: AuthUser): Promise<BillDetail> {
+  const enteredCustomerName = clampStr(input.customerName, 120);
   const customerMobile = normalizeMobile(input.customerMobile);
-  if (customerMobile.length < 10) {
+  if (customerMobile.length > 0 && customerMobile.length < 10) {
     throw new Error('Please enter a valid 10-digit customer mobile number.');
-  }
-  const customerName = clampStr(input.customerName, 120);
-  if (!customerName) {
-    throw new Error('Customer name is required.');
   }
   const customerAddress = clampStr(input.customerAddress, 300);
 
@@ -857,14 +854,10 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
   const isCancelled = input.orderStatus === 'cancelled';
 
   const counterRef = doc(db, 'counters', 'bill_number');
-  const customerRef = doc(db, 'customers', customerMobile);
 
   try {
     const allocatedBillNumber = await runTransaction(db, async (tx) => {
-      const [counterSnap, customerSnap] = await Promise.all([
-        tx.get(counterRef),
-        tx.get(customerRef),
-      ]);
+      const counterSnap = await tx.get(counterRef);
 
       const currentCounter = counterSnap.exists()
         ? Number(counterSnap.data().value ?? INITIAL_COUNTER_BASE)
@@ -872,6 +865,11 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
       const nextBillNumber = Math.round(currentCounter) + 1;
       const billId = String(nextBillNumber);
       const billRef = doc(db, 'bills', billId);
+      const customerRef = customerMobile ? doc(db, 'customers', customerMobile) : null;
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
+      const existingCustomer = customerSnap?.exists() ? customerSnap.data() : null;
+      const billCustomerName =
+        enteredCustomerName || clampStr(String(existingCustomer?.name ?? ''), 120) || '-';
 
       // Increment monotonic counter
       tx.set(counterRef, {
@@ -880,24 +878,24 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
       });
 
       // Upsert customer snapshot + stats
-      if (customerSnap.exists()) {
+      if (customerRef && customerSnap?.exists()) {
         const c = customerSnap.data();
         const prevCount = Number(c.billCount ?? 0);
         const prevSpent = Number(c.totalSpent ?? 0);
         const prevDue = Number(c.totalDue ?? 0);
         tx.update(customerRef, {
-          name: customerName,
-          address: customerAddress,
+          name: enteredCustomerName || String(c.name ?? '-'),
+          address: customerAddress || String(c.address ?? ''),
           billCount: prevCount + 1,
           totalSpent: roundMoney(prevSpent + (isCancelled ? 0 : totalAmount)),
           totalDue: roundMoney(prevDue + (isCancelled ? 0 : balanceDue)),
           lastBillDate: input.billDate,
           updatedAt: serverTimestamp(),
         });
-      } else {
+      } else if (customerRef) {
         tx.set(customerRef, {
           mobile: customerMobile,
-          name: customerName,
+          name: billCustomerName,
           address: customerAddress,
           notes: '',
           billCount: 1,
@@ -913,9 +911,9 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
       // Create bill header
       tx.set(billRef, {
         billNumber: nextBillNumber,
-        customerId: customerMobile,
-        customerName,
-        customerMobile,
+        customerId: customerMobile || billId,
+        customerName: billCustomerName,
+        customerMobile: customerMobile || '-',
         customerAddress,
         billDate: input.billDate,
         deliveryDate: input.deliveryDate,

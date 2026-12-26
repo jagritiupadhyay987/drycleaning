@@ -308,15 +308,14 @@ export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPag
               htmlFor="cust-mobile"
               className="block text-xs font-semibold text-[#3F3F46] mb-1.5"
             >
-              Customer Mobile
+              Customer Mobile (Optional)
             </label>
             <input
               id="cust-mobile"
               type="tel"
-              required
               value={customerMobile}
               onChange={(e) => handleMobileChange(e.target.value)}
-              placeholder="10-digit mobile number"
+              placeholder="10-digit mobile number or -"
               autoComplete="tel"
               className="w-full h-11 px-3 text-sm font-mono bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/20 focus:border-[#B91C1C] tabular-nums"
             />
@@ -349,16 +348,14 @@ export function NewBillPage({ currentUser, onBillCreated, onNotify }: NewBillPag
               htmlFor="cust-name"
               className="block text-xs font-semibold text-[#3F3F46] mb-1.5"
             >
-              Customer Name
+              Customer Name (Optional)
             </label>
             <input
               id="cust-name"
               type="text"
-              required
-              minLength={2}
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Full name"
+              placeholder="Full name or -"
               className="w-full h-11 px-3 text-sm bg-white border border-[#D4D4D8] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/20 focus:border-[#B91C1C]"
             />
           </div>

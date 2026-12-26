@@ -179,10 +179,12 @@ service cloud.firestore {
           'notes', 'itemCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.billNumber is int && data.billNumber >= 10203 && data.billNumber <= 99999999
-        && isValidMobile(data.customerId)
+        && isValidId(data.customerId)
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
-        && isValidMobile(data.customerMobile)
-        && data.customerId == data.customerMobile
+        && (
+          (isValidMobile(data.customerMobile) && data.customerId == data.customerMobile) ||
+          (data.customerMobile == '-' && data.customerId == string(data.billNumber))
+        )
         && data.customerAddress is string && data.customerAddress.size() <= 300
         && isValidIsoDate(data.billDate)
         && isValidIsoDate(data.deliveryDate)
@@ -376,7 +378,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isShopMember()
         && getAfter(/databases/$(database)/documents/counters/bill_number).data.value == incoming().billNumber
-        && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId));
+        && (
+          (
+            isValidMobile(incoming().customerMobile)
+            && incoming().customerId == incoming().customerMobile
+            && existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId))
+          ) ||
+          (incoming().customerMobile == '-' && incoming().customerId == billId)
+        );
 
       allow update: if isVerifiedUser()
         && isValidId(billId)
