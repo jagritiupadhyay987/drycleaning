@@ -417,13 +417,29 @@ service cloud.firestore {
             incoming().amountPaid > existing().amountPaid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['amountPaid', 'balanceDue', 'paymentStatus', 'updatedAt'])
           ) ||
+          // Active shop members may edit bill details without changing its identity or payment history.
+          (
+            incoming().billNumber == existing().billNumber
+            && incoming().customerId == existing().customerId
+            && incoming().customerMobile == existing().customerMobile
+            && incoming().createdBy == existing().createdBy
+            && incoming().createdByName == existing().createdByName
+            && incoming().createdAt == existing().createdAt
+            && incoming().amountPaid == existing().amountPaid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerAddress', 'billDate', 'deliveryDate',
+              'subtotal', 'discountType', 'discountValue', 'discountAmount',
+              'totalAmount', 'balanceDue', 'paymentStatus', 'orderStatus',
+              'notes', 'itemCount', 'updatedAt'
+            ])
+          ) ||
           // Owner override for correcting bill state/notes if needed
           (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'amountPaid', 'balanceDue', 'paymentStatus', 'notes', 'updatedAt']))
         );
 
       allow delete: if isVerifiedUser() && isValidId(billId) && isOwner();
 
-      // Subcollection: Line Items (Master Gate + Immutable)
+      // Subcollection: Line Items (Master Gate + validated edits)
       match /items/{itemId} {
         allow get: if isVerifiedUser() && isValidId(billId) && isValidId(itemId) && isShopMember();
         allow list: if isVerifiedUser() && isValidId(billId) && isShopMember();
@@ -438,8 +454,19 @@ service cloud.firestore {
           && isShopMember()
           && existsAfter(/databases/$(database)/documents/bills/$(billId));
 
-        allow update: if false;
-        allow delete: if isVerifiedUser() && isValidId(billId) && isValidId(itemId) && isOwner();
+        allow update: if isVerifiedUser()
+          && isValidId(billId)
+          && isValidId(itemId)
+          && isValidBillItem(incoming())
+          && incoming().billId == billId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'serialNo', 'garmentName', 'serviceType', 'quantity', 'rate', 'amount'
+          ])
+          && isShopMember()
+          && exists(/databases/$(database)/documents/bills/$(billId));
+        allow delete: if isVerifiedUser() && isValidId(billId) && isValidId(itemId) && isShopMember();
       }
 
       // Subcollection: Payment Records (Master Gate + Immutable)

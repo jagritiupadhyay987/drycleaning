@@ -18,7 +18,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
-import { roundMoney } from './format.ts';
+import { formatINR, roundMoney } from './format.ts';
 import {
   OWNER_EMAIL,
   type AccountStatus,
@@ -809,6 +809,8 @@ export interface CreateBillInput {
   }>;
 }
 
+export type EditBillInput = Omit<CreateBillInput, 'billNumber' | 'amountPaid' | 'paymentMethod'>;
+
 export async function createBill(input: CreateBillInput, currentUser: AuthUser): Promise<BillDetail> {
   const requestedBillNumber = Number(input.billNumber);
   if (
@@ -998,6 +1000,207 @@ export async function createBill(input: CreateBillInput, currentUser: AuthUser):
   } catch (err) {
     if (err instanceof Error && err.message.includes('already exists')) throw err;
     handleFirestoreError(err, OperationType.WRITE, 'bills');
+  }
+}
+
+export async function editBill(
+  billId: string,
+  input: EditBillInput,
+  currentUser: AuthUser
+): Promise<BillDetail> {
+  if (!/^\d+$/.test(billId)) {
+    throw new Error('Invalid bill ID.');
+  }
+  const billRef = doc(db, 'bills', billId);
+  const uid = auth.currentUser?.uid ?? currentUser.id;
+  const customerName = clampStr(input.customerName, 120) || '-';
+  const customerAddress = clampStr(input.customerAddress, 300);
+  const notes = clampStr(input.notes, 500);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(input.billDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(input.deliveryDate) ||
+    input.deliveryDate < input.billDate
+  ) {
+    throw new Error('Please select valid bill and delivery dates.');
+  }
+  if (input.items.length === 0 || input.items.length > 100) {
+    throw new Error('Add between 1 and 100 garment items to edit the bill.');
+  }
+
+  const normalizedItems = input.items.map((item, index) => {
+    const garmentName = clampStr(item.garmentName, 100);
+    const quantity = Number(item.quantity);
+    const rate = Number(item.rate);
+    if (!['dry_clean', 'wash', 'press'].includes(item.serviceType)) {
+      throw new Error(`Item #${index + 1}: select a valid service type.`);
+    }
+    if (!garmentName || !Number.isFinite(quantity) || quantity <= 0 || quantity > 10000) {
+      throw new Error(`Item #${index + 1}: enter a valid garment and quantity.`);
+    }
+    if (!Number.isFinite(rate) || rate < 0 || rate > 10000000) {
+      throw new Error(`Item #${index + 1}: enter a valid non-negative rate.`);
+    }
+    const cleanQuantity = roundMoney(quantity);
+    const cleanRate = roundMoney(rate);
+    return {
+      serialNo: index + 1,
+      garmentName,
+      serviceType: item.serviceType,
+      quantity: cleanQuantity,
+      rate: cleanRate,
+      amount: roundMoney(cleanQuantity * cleanRate),
+    };
+  });
+
+  const subtotal = roundMoney(normalizedItems.reduce((sum, item) => sum + item.amount, 0));
+  const discountValue = clampMoney(Number(input.discountValue) || 0);
+  if (input.discountType === 'percent' && discountValue > 100) {
+    throw new Error('Percentage discount cannot exceed 100%.');
+  }
+  const discountAmount = roundMoney(
+    Math.min(
+      subtotal,
+      input.discountType === 'percent' ? (subtotal * discountValue) / 100 : discountValue
+    )
+  );
+  const totalAmount = roundMoney(Math.max(0, subtotal - discountAmount));
+
+  try {
+    const billBeforeEdit = await getDoc(billRef);
+    if (!billBeforeEdit.exists()) {
+      throw new Error(`Bill #${billId} not found.`);
+    }
+    const originalBill = billBeforeEdit.data();
+    const originalUpdatedAt = tsToIso(originalBill.updatedAt);
+    const customerId = String(originalBill.customerId ?? '');
+    const customerMobile = normalizeMobile(String(originalBill.customerMobile ?? ''));
+    const hasCustomerProfile = customerMobile.length >= 10 && customerId === customerMobile;
+    const customerRef = hasCustomerProfile ? doc(db, 'customers', customerId) : null;
+    const [billItemsSnap, customerBillsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'bills', billId, 'items'), limit(100))),
+      customerRef
+        ? getDocs(query(collection(db, 'bills'), where('customerId', '==', customerId)))
+        : Promise.resolve(null),
+    ]);
+
+    await runTransaction(db, async (tx) => {
+      const billSnap = await tx.get(billRef);
+      if (!billSnap.exists()) {
+        throw new Error(`Bill #${billId} not found.`);
+      }
+
+      const bill = billSnap.data();
+      if (tsToIso(bill.updatedAt) !== originalUpdatedAt) {
+        throw new Error('This bill changed while you were editing it. Reload the bill and try again.');
+      }
+      const amountPaid = roundMoney(Number(bill.amountPaid ?? 0));
+      if (totalAmount < amountPaid) {
+        throw new Error(
+          `Bill total cannot be less than the amount already paid (${formatINR(amountPaid)}).`
+        );
+      }
+
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
+
+      const balanceDue = roundMoney(totalAmount - amountPaid);
+      const paymentStatus: PaymentStatus =
+        balanceDue <= 0 ? 'paid' : amountPaid > 0 ? 'partial' : 'unpaid';
+      const oldCountsTowardTotals = bill.orderStatus !== 'cancelled';
+      const newCountsTowardTotals = input.orderStatus !== 'cancelled';
+
+      tx.update(billRef, {
+        customerName,
+        customerAddress,
+        billDate: input.billDate,
+        deliveryDate: input.deliveryDate,
+        subtotal,
+        discountType: input.discountType,
+        discountValue,
+        discountAmount,
+        totalAmount,
+        balanceDue,
+        paymentStatus,
+        orderStatus: input.orderStatus,
+        notes,
+        itemCount: normalizedItems.length,
+        updatedAt: serverTimestamp(),
+      });
+
+      const existingItems = billItemsSnap.docs;
+      normalizedItems.forEach((item, index) => {
+        const itemId = `item_${String(item.serialNo).padStart(3, '0')}`;
+        const itemRef = doc(db, 'bills', billId, 'items', itemId);
+        const existing = existingItems.find((snapshot) => snapshot.id === itemId);
+        const itemData = {
+          serialNo: item.serialNo,
+          garmentName: item.garmentName,
+          serviceType: item.serviceType,
+          quantity: item.quantity,
+          rate: item.rate,
+          amount: item.amount,
+        };
+        if (existing) {
+          tx.update(itemRef, itemData);
+        } else {
+          tx.set(itemRef, {
+            billId,
+            ...itemData,
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      });
+
+      for (const existing of existingItems) {
+        const serialNo = Number(existing.data().serialNo);
+        if (serialNo > normalizedItems.length) {
+          tx.delete(existing.ref);
+        }
+      }
+
+      if (customerRef && customerSnap?.exists()) {
+        const customer = customerSnap.data();
+        const oldTotalSpent = oldCountsTowardTotals ? Number(bill.totalAmount ?? 0) : 0;
+        const newTotalSpent = newCountsTowardTotals ? totalAmount : 0;
+        const oldTotalDue = oldCountsTowardTotals ? Number(bill.balanceDue ?? 0) : 0;
+        const newTotalDue = newCountsTowardTotals ? balanceDue : 0;
+        const customerLastBillDate = String(customer.lastBillDate ?? '');
+        const lastBillDate = (customerBillsSnap?.docs ?? []).reduce(
+          (latest, snapshot) => {
+            if (snapshot.id === billId) return latest;
+            const date = String(snapshot.data().billDate ?? '');
+            return date > latest ? date : latest;
+          },
+          customerLastBillDate === String(bill.billDate ?? '') ? '' : customerLastBillDate
+        );
+        const latestBillDate = input.billDate > lastBillDate ? input.billDate : lastBillDate;
+
+        tx.update(customerRef, {
+          totalSpent: Math.max(
+            0,
+            roundMoney(Number(customer.totalSpent ?? 0) - oldTotalSpent + newTotalSpent)
+          ),
+          totalDue: Math.max(
+            0,
+            roundMoney(Number(customer.totalDue ?? 0) - oldTotalDue + newTotalDue)
+          ),
+          lastBillDate: latestBillDate,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    return fetchBillDetail(billId);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('not found') ||
+        err.message.includes('cannot be less') ||
+        err.message.includes('changed while you were editing'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `bills/${billId}`);
   }
 }
 

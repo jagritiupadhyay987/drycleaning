@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X, Printer, Download, MessageCircle, PlusCircle, ExternalLink, QrCode } from 'lucide-react';
+import { X, Printer, Download, MessageCircle, PlusCircle, ExternalLink, QrCode, Pencil } from 'lucide-react';
 import { fetchBillDetail, recordBillPayment, updateBillStatus } from '../lib/store.ts';
 import {
   buildWhatsAppUrl,
@@ -17,6 +17,7 @@ interface BillDetailModalProps {
   billId: string | null;
   currentUser: AuthUser;
   onClose: () => void;
+  onEditBill: (billId: string) => void;
   onBillUpdated: () => void;
   onNotify: (message: string, type?: 'success' | 'error') => void;
 }
@@ -25,6 +26,7 @@ export function BillDetailModal({
   billId,
   currentUser,
   onClose,
+  onEditBill,
   onBillUpdated,
   onNotify,
 }: BillDetailModalProps) {
@@ -200,6 +202,14 @@ export function BillDetailModal({
               {/* Primary Actions: Print, PDF, WhatsApp PDF */}
               <div className="bg-white border border-[#E4E4E7] rounded-xl p-4 space-y-2.5">
                 <h3 className="text-xs font-semibold text-[#52525B] mb-2">Share & Print</h3>
+                <button
+                  type="button"
+                  onClick={() => onEditBill(bill.id)}
+                  className="w-full h-11 px-4 flex items-center justify-center gap-2 text-sm font-semibold text-[#18181B] bg-white border border-[#D4D4D8] hover:bg-[#F4F4F5] rounded-lg transition-colors"
+                >
+                  <Pencil className="w-4 h-4" />
+                  <span>Edit Bill</span>
+                </button>
                 <button
                   type="button"
                   disabled={downloadingPdf}

@@ -26,6 +26,7 @@ export default function App() {
 
   const [activePage, setActivePage] = useState<AppPage>('dashboard');
   const [openBillId, setOpenBillId] = useState<string | null>(null);
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [showQuickQr, setShowQuickQr] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -45,6 +46,7 @@ export default function App() {
       if (!fbUser) {
         setUser(null);
         setOpenBillId(null);
+        setEditingBillId(null);
         setBooting(false);
         return;
       }
@@ -84,10 +86,12 @@ export default function App() {
     }
     setUser(null);
     setOpenBillId(null);
+    setEditingBillId(null);
     setActivePage('dashboard');
   }
 
   function handleBillCreated(bill: BillDetail) {
+    setEditingBillId(null);
     setRefreshTick((t) => t + 1);
     setActivePage('bills');
     setOpenBillId(bill.id);
@@ -120,6 +124,7 @@ export default function App() {
         activePage={activePage}
         onNavigate={(page) => {
           if (page === 'staff' && user.role !== 'owner') return;
+          if (page !== 'new-bill') setEditingBillId(null);
           setActivePage(page);
         }}
         user={user}
@@ -137,7 +142,12 @@ export default function App() {
         {activePage === 'new-bill' ? (
           <NewBillPage
             currentUser={user}
+            billId={editingBillId}
             onBillCreated={handleBillCreated}
+            onCancelEdit={() => {
+              setEditingBillId(null);
+              setActivePage('bills');
+            }}
             onNotify={notify}
           />
         ) : null}
@@ -173,6 +183,11 @@ export default function App() {
         billId={openBillId}
         currentUser={user}
         onClose={() => setOpenBillId(null)}
+        onEditBill={(id) => {
+          setOpenBillId(null);
+          setEditingBillId(id);
+          setActivePage('new-bill');
+        }}
         onBillUpdated={() => setRefreshTick((t) => t + 1)}
         onNotify={notify}
       />

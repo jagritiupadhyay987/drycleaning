@@ -5,14 +5,14 @@
 2. **No Self-Assigned Privileges:** Non-owner users registering in `/users/{uid}` may only create documents with `role == 'staff'` and `status == 'pending'`. Only the owner may change `role` or `status`.
 3. **PII Isolation:** `/users/{userId}` can only be read by the user themselves or the owner. Listing `/users` is owner-only. Customer records (`mobile`, `address`) are never readable by unauthenticated or unapproved accounts.
 4. **Monotonic Never-Reused Bill Numbers:** `/counters/bill_number` only ever increments by exactly `+1` (initial value `10203` on first bill create) and can never be deleted or decreased. `/bills/{billId}` must satisfy `billId == string(billNumber)` and `getAfter(/counters/bill_number).data.value == billNumber`. Owner-authorized bill deletion never reuses or decreases the counter.
-5. **Mathematical Total Integrity:** On every bill create and update:
+5. **Mathematical Total Integrity:** On every bill create and update, totals must satisfy these arithmetic invariants; edits preserve recorded payments and cannot lower the bill below the amount already paid:
    - `subtotal >= 0`
    - `0 <= discountAmount <= subtotal`
    - `|totalAmount - (subtotal - discountAmount)| <= 0.02`
    - `0 <= amountPaid <= totalAmount`
    - `|balanceDue - (totalAmount - amountPaid)| <= 0.02`
    - `paymentStatus` must match `amountPaid`/`balanceDue` (`paid` when `balanceDue == 0`, `unpaid` when `amountPaid == 0 && balanceDue > 0`, `partial` otherwise).
-6. **Subcollection Master Gate & Immutability:** `bills/{billId}/items/{itemId}` and `bills/{billId}/payments/{paymentId}` require the parent bill to exist (or existAfter in the atomic creation batch) and cannot be mutated or individually deleted after creation. Owner deletion of the parent bill may permanently remove its subcollection records as part of the bill deletion operation.
+6. **Subcollection Master Gate & Payment Integrity:** Bill items require the parent bill to exist and may only be changed by active shop members through validated bill edits. Payment records remain immutable and are never changed by bill edits. Owner deletion of the parent bill may permanently remove its subcollection records.
 7. **Temporal Integrity:** All `createdAt` and `updatedAt` timestamps must equal `request.time`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
