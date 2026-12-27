@@ -688,13 +688,16 @@ export async function deleteBill(billId: string): Promise<void> {
     const billBeforeDelete = await getDoc(billRef);
     if (!billBeforeDelete.exists()) return;
     const billBeforeDeleteData = billBeforeDelete.data();
-    const customerBillsSnap = await getDocs(
-      query(
-        collection(db, 'bills'),
-        where('customerId', '==', billBeforeDeleteData.customerId)
-      )
-    );
-    const lastRemainingBillDate = customerBillsSnap.docs
+    const customerId = String(billBeforeDeleteData.customerId ?? '');
+    const customerMobile = normalizeMobile(String(billBeforeDeleteData.customerMobile ?? ''));
+    const hasCustomerProfile =
+      customerMobile.length >= 10 && customerId === customerMobile;
+    const customerBillsSnap = hasCustomerProfile
+      ? await getDocs(
+          query(collection(db, 'bills'), where('customerId', '==', customerId))
+        )
+      : null;
+    const lastRemainingBillDate = customerBillsSnap?.docs
       .filter((customerBill) => customerBill.id !== billId)
       .reduce(
         (latest, customerBill) => {
@@ -702,17 +705,17 @@ export async function deleteBill(billId: string): Promise<void> {
           return billDate > latest ? billDate : latest;
         },
         ''
-      );
+      ) ?? '';
 
     await runTransaction(db, async (tx) => {
       const billSnap = await tx.get(billRef);
       if (!billSnap.exists()) return;
 
       const bill = billSnap.data();
-      const customerRef = doc(db, 'customers', String(bill.customerId));
-      const customerSnap = await tx.get(customerRef);
+      const customerRef = hasCustomerProfile ? doc(db, 'customers', customerId) : null;
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
 
-      if (customerSnap.exists()) {
+      if (customerRef && customerSnap?.exists()) {
         const customer = customerSnap.data();
         const wasCancelled = bill.orderStatus === 'cancelled';
 
