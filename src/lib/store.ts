@@ -1290,8 +1290,11 @@ export async function recordBillPayment(
       const nextPaymentStatus: PaymentStatus =
         nextDue <= 0.009 ? 'paid' : nextPaid > 0.009 ? 'partial' : 'unpaid';
 
-      const customerRef = doc(db, 'customers', String(bill.customerId));
-      const customerSnap = await tx.get(customerRef);
+      const customerId = String(bill.customerId ?? '');
+      const customerMobile = normalizeMobile(String(bill.customerMobile ?? ''));
+      const hasCustomerProfile = customerMobile.length >= 10 && customerId === customerMobile;
+      const customerRef = hasCustomerProfile ? doc(db, 'customers', customerId) : null;
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
 
       tx.set(payRef, {
         billId,
@@ -1310,7 +1313,7 @@ export async function recordBillPayment(
         updatedAt: serverTimestamp(),
       });
 
-      if (customerSnap.exists()) {
+      if (customerRef && customerSnap?.exists()) {
         const applied = roundMoney(nextPaid - prevPaid);
         tx.update(customerRef, {
           totalDue: Math.max(0, roundMoney(Number(customerSnap.data().totalDue ?? 0) - applied)),
