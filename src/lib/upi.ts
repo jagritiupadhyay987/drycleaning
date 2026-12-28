@@ -1,5 +1,3 @@
-import QRCode from 'qrcode';
-
 export const UPI_CONFIG = {
   pa: 'neelamupadhyay@ptyes',
   pn: 'NEELAM UPADHYAY',
@@ -35,6 +33,7 @@ export async function generateUpiQrDataUrl(
   width = 280
 ): Promise<string> {
   const uri = buildUpiUri(amount, note);
+  const QRCode = await import('qrcode');
   return QRCode.toDataURL(uri, {
     width,
     margin: 2,

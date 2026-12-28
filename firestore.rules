@@ -231,7 +231,8 @@ service cloud.firestore {
           'billId', 'amount', 'method', 'note', 'recordedBy', 'recordedByName', 'createdAt'
         ])
         && data.billId is string && data.billId.size() >= 5 && data.billId.size() <= 20 && data.billId.matches('^[0-9]+$')
-        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.amount is number && data.amount != 0
+        && data.amount >= -10000000 && data.amount <= 10000000
         && data.method in ['cash', 'upi', 'card', 'bank']
         && data.note is string && data.note.size() <= 200
         && isValidId(data.recordedBy)
@@ -482,6 +483,7 @@ service cloud.firestore {
           && incoming().recordedBy == request.auth.uid
           && incoming().createdAt == request.time
           && isShopMember()
+          && (incoming().amount > 0 || isOwner())
           && existsAfter(/databases/$(database)/documents/bills/$(billId));
 
         allow update: if false;

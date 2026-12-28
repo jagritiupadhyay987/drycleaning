@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import type { jsPDF } from 'jspdf';
 import { BUSINESS_INFO, type BillDetail } from '../types.ts';
 import {
   formatDateShort,
@@ -33,7 +33,8 @@ async function loadLogoDataUrl(): Promise<string | null> {
 }
 
 export async function buildBillPdfDoc(bill: BillDetail): Promise<jsPDF> {
-  const doc = new jsPDF({
+  const { jsPDF: JsPDF } = await import('jspdf');
+  const doc = new JsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a5',

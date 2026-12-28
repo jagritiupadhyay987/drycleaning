@@ -1214,15 +1214,18 @@ export async function updateBillStatus(billId: string, nextStatus: OrderStatus):
       const prevStatus = bill.orderStatus as OrderStatus;
       if (prevStatus === nextStatus) return;
 
-      const customerRef = doc(db, 'customers', String(bill.customerId));
-      const customerSnap = await tx.get(customerRef);
+      const customerId = String(bill.customerId ?? '');
+      const customerMobile = normalizeMobile(String(bill.customerMobile ?? ''));
+      const hasCustomerProfile = customerMobile.length >= 10 && customerId === customerMobile;
+      const customerRef = hasCustomerProfile ? doc(db, 'customers', customerId) : null;
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
 
       tx.update(billRef, {
         orderStatus: nextStatus,
         updatedAt: serverTimestamp(),
       });
 
-      if (customerSnap.exists()) {
+      if (customerRef && customerSnap?.exists()) {
         const c = customerSnap.data();
         const totalAmt = Number(bill.totalAmount ?? 0);
         const balDue = Number(bill.balanceDue ?? 0);
@@ -1323,6 +1326,73 @@ export async function recordBillPayment(
       (err.message.includes('not found') ||
         err.message.includes('cancelled') ||
         err.message.includes('exceed balance'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `bills/${billId}/payments`);
+  }
+}
+
+export async function reverseBillPayments(
+  billId: string,
+  currentUser: AuthUser
+): Promise<BillDetail> {
+  if (currentUser.role !== 'owner') {
+    throw new Error('Only the shop owner can reverse recorded payments.');
+  }
+
+  const billRef = doc(db, 'bills', billId);
+  const payRef = doc(collection(db, 'bills', billId, 'payments'));
+  const uid = auth.currentUser?.uid ?? currentUser.id;
+  const recordedByName = clampStr(currentUser.fullName, 120) || 'Shop Owner';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const billSnap = await tx.get(billRef);
+      if (!billSnap.exists()) throw new Error(`Bill #${billId} not found.`);
+      const bill = billSnap.data();
+      const prevPaid = roundMoney(Number(bill.amountPaid ?? 0));
+      if (prevPaid <= 0) {
+        throw new Error('This bill is already unpaid.');
+      }
+
+      const totalAmount = roundMoney(Number(bill.totalAmount ?? 0));
+      const customerId = String(bill.customerId ?? '');
+      const customerMobile = normalizeMobile(String(bill.customerMobile ?? ''));
+      const hasCustomerProfile = customerMobile.length >= 10 && customerId === customerMobile;
+      const customerRef = hasCustomerProfile ? doc(db, 'customers', customerId) : null;
+      const customerSnap = customerRef ? await tx.get(customerRef) : null;
+
+      tx.set(payRef, {
+        billId,
+        amount: -prevPaid,
+        method: 'cash',
+        note: 'Payment reversal: bill marked unpaid',
+        recordedBy: uid,
+        recordedByName,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.update(billRef, {
+        amountPaid: 0,
+        balanceDue: totalAmount,
+        paymentStatus: 'unpaid',
+        updatedAt: serverTimestamp(),
+      });
+
+      if (customerRef && customerSnap?.exists()) {
+        tx.update(customerRef, {
+          totalDue: roundMoney(Number(customerSnap.data().totalDue ?? 0) + prevPaid),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    return fetchBillDetail(billId);
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('not found') || err.message.includes('already unpaid'))
     ) {
       throw err;
     }

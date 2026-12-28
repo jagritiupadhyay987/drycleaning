@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X, Printer, Download, MessageCircle, PlusCircle, ExternalLink, QrCode, Pencil } from 'lucide-react';
-import { fetchBillDetail, recordBillPayment, updateBillStatus } from '../lib/store.ts';
+import {
+  fetchBillDetail,
+  recordBillPayment,
+  reverseBillPayments,
+  updateBillStatus,
+} from '../lib/store.ts';
 import {
   buildWhatsAppUrl,
   formatDateTime,
@@ -8,7 +13,13 @@ import {
   getPaymentMethodLabel,
 } from '../lib/format.ts';
 import { createBillPdfFile, downloadBillPdf } from '../lib/pdf.ts';
-import type { AuthUser, BillDetail, OrderStatus, PaymentMethod } from '../types.ts';
+import type {
+  AuthUser,
+  BillDetail,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from '../types.ts';
 import { BillBookPreview } from '../components/BillBookPreview.tsx';
 import { OrderStatusText, PaymentStatusText } from '../components/StatusControls.tsx';
 import { QrPaymentModal } from '../components/QrPaymentModal.tsx';
@@ -42,6 +53,7 @@ export function BillDetailModal({
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
   const [payNote, setPayNote] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
+  const [updatingPaymentStatus, setUpdatingPaymentStatus] = useState(false);
 
   useEffect(() => {
     setShowWaAttachLink(false);
@@ -150,6 +162,48 @@ export function BillDetailModal({
       onNotify(err instanceof Error ? err.message : 'Could not record payment.', 'error');
     } finally {
       setSavingPayment(false);
+    }
+  }
+
+  async function handlePaymentStatusChange(nextStatus: PaymentStatus) {
+    if (!bill || nextStatus === bill.paymentStatus || nextStatus === 'partial') return;
+
+    if (nextStatus === 'unpaid') {
+      if (currentUser.role !== 'owner') {
+        onNotify('Only the shop owner can reverse recorded payments.', 'error');
+        return;
+      }
+      const confirmed = window.confirm(
+        `Reverse ${formatINR(bill.amountPaid)} in recorded payments and mark Bill #${bill.billNumber} unpaid? The reversal will remain in payment history.`
+      );
+      if (!confirmed) return;
+    }
+
+    setUpdatingPaymentStatus(true);
+    try {
+      const updated =
+        nextStatus === 'paid'
+          ? await recordBillPayment(
+              bill.id,
+              bill.balanceDue,
+              payMethod,
+              'Marked paid from payment status control',
+              currentUser
+            )
+          : await reverseBillPayments(bill.id, currentUser);
+      setBill(updated);
+      setPayAmount(updated.balanceDue > 0 ? String(updated.balanceDue) : '');
+      onBillUpdated();
+      onNotify(
+        nextStatus === 'paid'
+          ? `Bill #${bill.billNumber} marked paid.`
+          : `Bill #${bill.billNumber} marked unpaid; the reversal was recorded.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update payment status.', 'error');
+    } finally {
+      setUpdatingPaymentStatus(false);
     }
   }
 
@@ -281,6 +335,23 @@ export function BillDetailModal({
                   <h3 className="text-xs font-semibold text-[#52525B]">Payments</h3>
                   <PaymentStatusText status={bill.paymentStatus} />
                 </div>
+                <select
+                  aria-label="Update payment status"
+                  disabled={updatingPaymentStatus || savingPayment}
+                  value={bill.paymentStatus}
+                  onChange={(e) =>
+                    void handlePaymentStatusChange(e.target.value as PaymentStatus)
+                  }
+                  className="w-full h-10 px-3 text-sm bg-white border border-[#D4D4D8] rounded-lg"
+                >
+                  <option value="unpaid">Not Paid</option>
+                  <option value="partial" disabled>
+                    Partially Paid
+                  </option>
+                  <option value="paid" disabled={bill.orderStatus === 'cancelled'}>
+                    Paid
+                  </option>
+                </select>
 
                 <div className="text-xs flex justify-between tabular-nums">
                   <span className="text-[#52525B]">Balance Due</span>
@@ -352,14 +423,20 @@ export function BillDetailModal({
                       <div key={p.id} className="text-xs flex justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-medium text-[#18181B]">
-                            {getPaymentMethodLabel(p.method)}
+                            {p.amount < 0 ? 'Payment reversal' : getPaymentMethodLabel(p.method)}
                           </div>
                           <div className="text-[#71717A] truncate">
                             {formatDateTime(p.recordedAt)}
+                            {p.note ? ` · ${p.note}` : ''}
                           </div>
                         </div>
-                        <div className="font-mono font-semibold text-[#15803D] tabular-nums shrink-0">
-                          +{formatINR(p.amount)}
+                        <div
+                          className={`font-mono font-semibold tabular-nums shrink-0 ${
+                            p.amount < 0 ? 'text-[#B91C1C]' : 'text-[#15803D]'
+                          }`}
+                        >
+                          {p.amount < 0 ? '-' : '+'}
+                          {formatINR(Math.abs(p.amount))}
                         </div>
                       </div>
                     ))}
